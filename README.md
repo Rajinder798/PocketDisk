@@ -6,7 +6,18 @@ Works with an Android phone and a Windows PC over a USB cable.
 
 The phone runs a small iSCSI server in Termux. Windows connects with its built-in iSCSI Initiator over USB tethering, and shows the disk as a normal NTFS drive.
 
-> **Status: experimental.** Connecting and formatting a 215 GB disk has worked on a Xiaomi 14 with a Windows PC. Speed and long-term reliability have not been measured. Do not keep your only copy of anything on it.
+> **Status: experimental.** Connecting and formatting a 215 GB disk has worked on a Xiaomi 14 with a Windows PC. Long-term reliability has not been tested. Do not keep your only copy of anything on it.
+
+## Speed
+
+One test on a Xiaomi 14 over USB tethering, using Windows `winsat disk -seq`:
+
+| Sequential | Speed |
+|---|---|
+| Read | 40.9 MB/s |
+| Write | 19.6 MB/s |
+
+This is slower than a typical external SSD. Expect long install and load times with large games. Random read/write speed was not measured, and results will vary with phone, cable and USB port.
 
 ## First-time setup
 
