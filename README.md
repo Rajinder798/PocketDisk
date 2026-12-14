@@ -1,8 +1,10 @@
 # PocketDisk
 
+![PocketDisk: an Android phone connected by USB, shown as a drive on a PC](docs/social-preview.png)
+
 **Your phone's free space as a real Windows drive. No root.**
 
-Works with an Android phone and a Windows PC over a USB cable.
+Use your Android phone as an external drive for your Windows PC, over a USB cable.
 
 The phone runs a small iSCSI server in Termux. Windows connects with its built-in iSCSI Initiator over USB tethering, and shows the disk as a normal NTFS drive.
 
