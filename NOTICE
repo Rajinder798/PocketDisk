@@ -1,0 +1,6 @@
+pocketdisk uses gotgt (https://github.com/gostor/gotgt), Apache License 2.0,
+commit 7f708d0cf94501c169846651ecf14812356eb96f.
+Changes to gotgt are in changes.patch: the server can listen on a single
+address (GOTGT_LISTEN), it builds with CGO disabled, and its login replies
+work with the two-stage login that the Windows iSCSI Initiator uses, and
+UNMAP (trim) frees space instead of writing zeros.

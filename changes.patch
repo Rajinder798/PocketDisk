@@ -1,0 +1,144 @@
+diff -ru gotgt-orig/pkg/port/iscsit/conn.go gotgt/pkg/port/iscsit/conn.go
+--- gotgt-orig/pkg/port/iscsit/conn.go	2026-12-14 22:53:12.678692047 +0530
++++ gotgt/pkg/port/iscsit/conn.go	2026-12-14 23:44:14.629510416 +0530
+@@ -227,7 +227,22 @@
+ 		conn.resp.NSG = conn.loginParam.tgtNSG
+ 		conn.resp.ExpCmdSN = conn.req.CmdSN
+ 		conn.resp.MaxCmdSN = conn.req.CmdSN
+-		if conn.req.CSG != SecurityNegotiation {
++		// The initiator expects its ISID back, and the session handle
++		// (TSIH) in the response that completes the login.
++		conn.resp.ISID = conn.req.ISID
++		conn.resp.TSIH = conn.req.TSIH
++		if conn.state == CONN_STATE_LOGIN_FULL && conn.session != nil {
++			conn.resp.TSIH = conn.session.TSIH
++		}
++		if conn.req.CSG == SecurityNegotiation {
++			kv := []util.KeyValue{{Key: "AuthMethod", Value: "None"}}
++			if conn.loginParam.sessionType == SESSION_NORMAL {
++				// Must be in the first response; this server uses group 1.
++				kv = append(kv, util.KeyValue{Key: "TargetPortalGroupTag", Value: "1"})
++				conn.loginParam.tpgtSent = true
++			}
++			conn.resp.RawData = util.MarshalKVText(kv)
++		} else {
+ 			negoKeys, err := conn.processLoginData()
+ 			if err != nil {
+ 				return err
+diff -ru gotgt-orig/pkg/port/iscsit/iscsid.go gotgt/pkg/port/iscsit/iscsid.go
+--- gotgt-orig/pkg/port/iscsit/iscsid.go	2026-12-14 22:53:12.678845475 +0530
++++ gotgt/pkg/port/iscsit/iscsid.go	2026-12-14 22:54:02.759530849 +0530
+@@ -259,7 +259,7 @@
+ }
+ 
+ func (s *ISCSITargetDriver) Run(port int) error {
+-	l, err := net.Listen("tcp", ":"+strconv.Itoa(port))
++	l, err := net.Listen("tcp", net.JoinHostPort(os.Getenv("GOTGT_LISTEN"), strconv.Itoa(port)))
+ 	if err != nil {
+ 		log.Error(err)
+ 		os.Exit(1)
+diff -ru gotgt-orig/pkg/port/iscsit/login.go gotgt/pkg/port/iscsit/login.go
+--- gotgt-orig/pkg/port/iscsit/login.go	2026-12-14 22:53:12.679066827 +0530
++++ gotgt/pkg/port/iscsit/login.go	2026-12-14 23:44:14.630447971 +0530
+@@ -62,8 +62,10 @@
+ }
+ 
+ func loginKVDeclare(conn *iscsiConnection, negoKV []util.KeyValue) []util.KeyValue {
+-	negoKV = append(negoKV, util.KeyValue{Key: "TargetPortalGroupTag",
+-		Value: numberKeyInConv(uint(conn.loginParam.tpgt))})
++	if !conn.loginParam.tpgtSent {
++		negoKV = append(negoKV, util.KeyValue{Key: "TargetPortalGroupTag",
++			Value: numberKeyInConv(uint(conn.loginParam.tpgt))})
++	}
+ 	negoKV = append(negoKV, util.KeyValue{Key: "MaxRecvDataSegmentLength",
+ 		Value: numberKeyInConv(sessionKeys["MaxRecvDataSegmentLength"].def)})
+ 	return negoKV
+@@ -97,6 +99,13 @@
+ 			conn.loginParam.target = val
+ 		} else if key == "InitiatorName" {
+ 			conn.loginParam.initiator = val
++		} else if key == "SessionType" {
++			// Windows declares this only in the security stage.
++			if val == "Normal" {
++				conn.loginParam.sessionType = SESSION_NORMAL
++			} else {
++				conn.loginParam.sessionType = SESSION_DISCOVERY
++			}
+ 		}
+ 	}
+ 
+@@ -207,6 +216,7 @@
+ 	sessionType  int
+ 	sessionParam ISCSISessionParamList
+ 	keyDeclared  bool
++	tpgtSent     bool
+ 
+ 	initiator      string
+ 	initiatorAlias string
+diff -ru gotgt-orig/pkg/scsi/backingstore/common.go gotgt/pkg/scsi/backingstore/common.go
+--- gotgt-orig/pkg/scsi/backingstore/common.go	2026-12-14 22:53:12.680221664 +0530
++++ gotgt/pkg/scsi/backingstore/common.go	2026-12-14 23:53:00.590650563 +0530
+@@ -21,6 +21,7 @@
+ 	"io"
+ 	"os"
+ 	"strings"
++	"syscall"
+ 
+ 	log "github.com/sirupsen/logrus"
+ 
+@@ -167,26 +168,17 @@
+ 	return util.Fadvise(bs.file, offset, length, advise)
+ }
+ 
+-// unmapZeroBufSize is the size of the reusable zero buffer for unmap operations.
+-const unmapZeroBufSize = 1 << 20 // 1MB
+-
+-// unmapZeroBuf is a pre-allocated zero buffer shared across unmap calls.
+-var unmapZeroBuf = make([]byte, unmapZeroBufSize)
+-
++// Unmap releases the ranges from the image file (punches holes). Upstream wrote
++// zeros instead, which fills the phone when Windows trims the whole disk.
+ func (bs *FileBackingStore) Unmap(descriptors []api.UnmapBlockDescriptor) error {
++	const keepSize, punchHole = 0x01, 0x02
+ 	for _, desc := range descriptors {
+-		remaining := desc.TL
+-		off := int64(desc.Offset)
+-		for remaining > 0 {
+-			writeLen := remaining
+-			if writeLen > unmapZeroBufSize {
+-				writeLen = unmapZeroBufSize
+-			}
+-			if _, err := bs.file.WriteAt(unmapZeroBuf[:writeLen], off); err != nil {
+-				return err
+-			}
+-			off += int64(writeLen)
+-			remaining -= writeLen
++		if desc.TL == 0 {
++			continue
++		}
++		// UNMAP is only a hint, so a filesystem that cannot do this is not an error.
++		if err := syscall.Fallocate(int(bs.file.Fd()), keepSize|punchHole, int64(desc.Offset), int64(desc.TL)); err != nil {
++			log.Warnf("unmap ignored: %v", err)
+ 		}
+ 	}
+ 	return nil
+diff -ru gotgt-orig/pkg/util/numa/numa_linux_nocgo.go gotgt/pkg/util/numa/numa_linux_nocgo.go
+--- gotgt-orig/pkg/util/numa/numa_linux_nocgo.go	2026-12-14 22:53:12.682481458 +0530
++++ gotgt/pkg/util/numa/numa_linux_nocgo.go	2026-12-14 22:53:12.685997480 +0530
+@@ -1,5 +1,4 @@
+-//go:build linux && !cgo
+-// +build linux,!cgo
++//go:build ignore
+ 
+ /*
+ Copyright 2024 The GoStor Authors All rights reserved.
+diff -ru gotgt-orig/pkg/util/numa/numa_stub.go gotgt/pkg/util/numa/numa_stub.go
+--- gotgt-orig/pkg/util/numa/numa_stub.go	2026-12-14 22:53:12.682495449 +0530
++++ gotgt/pkg/util/numa/numa_stub.go	2026-12-14 22:53:12.688314693 +0530
+@@ -1,5 +1,4 @@
+-//go:build !linux
+-// +build !linux
++//go:build !linux || !cgo
+ 
+ /*
+ Copyright 2024 The GoStor Authors All rights reserved.
