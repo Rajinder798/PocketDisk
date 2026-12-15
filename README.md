@@ -89,6 +89,17 @@ Before unplugging:
 
 Then press Ctrl+C in Termux.
 
+## Keep Termux alive
+
+Android may close Termux in the background, which drops the drive. To reduce the chance:
+
+- In Android settings, set Termux's battery use to **No restrictions** (the wording varies by phone).
+- Lock Termux in the recent apps screen so "clear all" skips it.
+- `start.sh` already takes a wake lock. Keep the Termux notification showing.
+- See [dontkillmyapp.com](https://dontkillmyapp.com) for steps for your phone brand.
+
+Always disconnect on the PC before closing Termux.
+
 ## Limits and risks
 
 - No password. Use it only over your own USB connection.
